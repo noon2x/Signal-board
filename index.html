@@ -11,16 +11,18 @@ h2{font-size:1.05rem;margin:22px 0 8px}small,.m{color:var(--mute)}
 .on{border:2px solid var(--up)}.row{display:grid;grid-template-columns:1fr auto;gap:2px 10px}
 .bar{grid-column:1/-1;height:8px;border-radius:4px;background:var(--dn);overflow:hidden}.bar i{display:block;height:100%;background:var(--up)}
 .u{color:var(--up);font-weight:700}.d{color:var(--dn);font-weight:700}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px}.g .c{margin:0;align-content:start}.g small{grid-column:1/-1}h3{margin:14px 0 8px;font-size:.95rem}summary{padding:10px 0;color:var(--mute)}
 </style></head><body>
 <header><h1>15-minute signal board</h1><div id="clock"></div></header>
 <small>Hyperliquid prices. Percentages are a rough estimate, not Kalshi odds.</small>
+<h2>Bot read</h2><div id="bot">Loading</div>
 <h2>Your notes, this window</h2><div id="sig">Loading</div>
 <h2>All markets</h2><div id="mk"></div><p class="m" id="st"></p>
 <script>
 const W=900000,$=i=>document.getElementById(i),wait=ms=>new Promise(r=>setTimeout(r,ms));
 const coins={BTC:"BTC",ETH:"ETH",SOL:"SOL",XRP:"XRP",DOGE:"DOGE",BNB:"BNB",HYPE:"HYPE",NEAR:"NEAR",ZEC:"ZEC"};
-for(const k of "GOLD SILVER OIL GAS COPPER PLATINUM PALLADIUM JPY EUR GBP".split(" "))coins[k]="xyz:"+({OIL:"CL",GAS:"NATGAS"}[k]||k);
-const keys=Object.keys(coins),others=keys.filter(k=>!["GOLD","OIL","GAS"].includes(k));
+for(const k of "GOLD SILVER OIL BRENT GAS COPPER PLATINUM PALLADIUM JPY EUR GBP".split(" "))coins[k]="xyz:"+({OIL:"CL",BRENT:"BRENTOIL",GAS:"NATGAS"}[k]||k);
+const keys=Object.keys(coins),others=keys.filter(k=>!["GOLD","OIL","BRENT","GAS"].includes(k));
 const post=async b=>{const r=await fetch("https://api.hyperliquid.xyz/info",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});if(!r.ok)throw 0;return r.json()};
 const candles=(coin,interval,span)=>post({type:"candleSnapshot",req:{coin,interval,startTime:Date.now()-span,endTime:Date.now()}});
 const et=t=>{const p=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(+t).map(x=>[x.type,x.value]));return{d:p.weekday,h:+p.hour+p.minute/60}};
@@ -36,7 +38,7 @@ const rules=[
 ["Friday 8–10 pm ET, oil and gas follow BTC",(e,x)=>x.d==="Fri"&&x.h>=20&&x.h<22&&e.BTC?{OIL:e.BTC,GAS:e.BTC}:0],
 ["Monday 5–6 am ET, gas goes against oil",(e,x)=>x.d==="Mon"&&x.h>=5&&x.h<6&&e.OIL?{GAS:-e.OIL}:0],
 ["NEAR goes opposite HYPE",e=>e.HYPE?{NEAR:-e.HYPE}:0]];
-const rec=rules.map(()=>[0,0]),flip={},S={};let win=0,five=false,busy=false,mids={},fresh=0;
+const rec=rules.map(()=>[0,0,0]),flip={},S={};let win=0,five=false,busy=false,mids={},fresh=0;
 
 async function loadWindow(){
   if(busy)return;busy=true;
@@ -62,20 +64,26 @@ function draw(){
     if(!live||!p||!s.o||!s.sd)return;dir[k]=Math.sign(p-s.o);
     up[k]=Math.min(99,Math.max(1,Math.round(100*cdf((p-s.o)/(s.sd*Math.sqrt(left/W))))))});
   const ready=five&&win===w,calls={};
-  const list=rules.map(([name,f],i)=>{
-    const p=ready&&f(e,et(w)),[n,h]=rec[i];let body="Checks at minute 5",on="";
+  const good={},list=rules.map(([name,f],i)=>{
+    const p=ready&&f(e,et(w)),[n,h,o]=rec[i];let body="Checks at minute 5",on="";
     if(ready)body="Not happening now";
     if(p){const ks=Object.keys(p),ok=ks.filter(k=>dir[k]===p[k]).length;on=" on";
       ks.forEach(k=>(calls[k]=calls[k]||[]).push(p[k]));
+      if(n>=100&&h/n>=.55&&h>o)ks.forEach(k=>(good[k]=good[k]||[]).push({v:p[k],r:Math.round(100*h/n)}));
       const u=ks.filter(k=>p[k]>0),d=ks.filter(k=>p[k]<0);
       body=(u.length?`<span class="u">Up: ${u.join(", ")}</span> `:"")+(d.length?`<span class="d">Down: ${d.join(", ")}</span>`:"")+`<br>Doing it right now: ${ok} of ${ks.length}`}
     return{on,html:`<div class="c${on}"><b>${name}</b><br>${body}<br><small>${n?`Past record: right ${Math.round(100*h/n)}% of ${n}${n<100?", too few to trust":""}`:"Past record loading"}</small></div>`};
   }).sort((a,b)=>b.on.length-a.on.length);
-  $("sig").innerHTML=list.map(x=>x.html).join("");
-  $("mk").innerHTML=keys.map(k=>{const u=up[k],c=calls[k]||[],a=c.filter(v=>v>0).length;
+  const picks=Object.entries(good).map(([k,a])=>{const v=a[0].v,chance=v>0?up[k]:100-up[k];
+    return a.every(x=>x.v===v)&&chance>=55?{k,v,r:Math.min(chance,...a.map(x=>x.r)),n:a.length}:null}).filter(Boolean).sort((a,b)=>b.r-a.r).slice(0,5);
+  $("bot").innerHTML=!ready?'<div class="c"><b>Wait</b><br>The bot reads your notes at minute 5.</div>':picks.length?picks.map(x=>`<div class="c on"><b>Possible entry: ${x.k} <span class="${x.v>0?"u":"d"}">${x.v>0?"UP":"DOWN"}</span></b><br>${x.n} of your notes agree. Only worth a look if Kalshi’s price is well under ${x.r}¢.</div>`).join(""):'<div class="c"><b>Sit out</b><br>No note has both a good enough past record and a price move that agrees.</div>';
+  const act=list.filter(x=>x.on),off=list.filter(x=>!x.on),open=$("more")&&$("more").open?" open":"";
+  $("sig").innerHTML=(act.map(x=>x.html).join("")||'<p class="m">None of your patterns are showing.</p>')+`<details id="more"${open}><summary>${off.length} notes not active</summary>${off.map(x=>x.html).join("")}</details>`;
+  const tile=k=>{const u=up[k],c=calls[k]||[],a=c.filter(v=>v>0).length;
     const note=c.length?`Your notes: ${a} say up, ${c.length-a} say down`:"No note signal";
     const watch=min<=3&&(u>=80||u<=20)?". Flip watch":e[k]&&dir[k]&&e[k]!==dir[k]?". Flipped since minute 5":"";
-    return `<div class="c row"><b>${k==="GAS"?"NAT GAS":k==="JPY"?"USD/JPY":k}</b><span>${u?`<span class="u">${u}%</span> / <span class="d">${100-u}%</span>`:"waiting"}</span>${u?`<div class="bar"><i style="width:${u}%"></i></div>`:""}<small>${note}${watch}</small><small>${flip[k]||""}</small></div>`}).join("");
+    return `<div class="c row"><b>${k==="OIL"?"WTI OIL":k==="BRENT"?"BRENT OIL":k==="GAS"?"NAT GAS":k==="JPY"?"USD/JPY":k}</b><span>${u?`<span class="u">${u}%</span> / <span class="d">${100-u}%</span>`:"waiting"}</span>${u?`<div class="bar"><i style="width:${u}%"></i></div>`:""}<small>${note}${watch}</small><small>${flip[k]||""}</small></div>`};
+  $("mk").innerHTML=[["Commodities",["GOLD","SILVER","OIL","BRENT","GAS","COPPER","PLATINUM","PALLADIUM"]],["Currencies",["JPY","EUR","GBP"]],["Crypto",keys.slice(0,9)]].map(([t,a])=>`<h3>${t}</h3><div class="g">${a.map(tile).join("")}</div>`).join("");
 }
 async function history(){
   const data={};let done=0;
@@ -88,7 +96,7 @@ async function history(){
       let n=0,f=0;for(const a of Object.values(m)){if(!a[0]||!a[2]||!a[14])continue;const x=Math.sign(a[2].c-a[0].o),y=Math.sign(a[14].c-a[0].o);if(x&&y){n++;f+=x!==y}}
       if(n)flip[k]=`Minute-3 leader lost ${Math.round(100*f/n)}%`;
     }catch(e){}
-    rules.forEach(([,rule],i)=>{let n=0,h=0;for(const t in data){const {e,f}=data[t],p=rule(e,et(t));if(p)for(const j in p)if(f[j]){n++;h+=f[j]===p[j]}}rec[i]=[n,h]});
+    rules.forEach(([,rule],i)=>{let n=0,h=0,o=0;for(const t in data){const {e,f}=data[t],p=rule(e,et(t));if(p)for(const j in p)if(f[j]){n++;h+=f[j]===p[j];o+=f[j]===e[j]}}rec[i]=[n,h,o]});
     $("st").textContent=`Past records: ${++done} of ${keys.length} markets loaded.`;
     await wait(15000);
   }
