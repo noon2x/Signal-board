@@ -21,6 +21,7 @@ nav{display:flex;gap:8px;margin:14px 0;overflow-x:auto}nav button{font:inherit;p
 </style></head><body>
 <header><h1>15-minute signal board</h1><div id="clock"></div></header>
 <small>Hyperliquid prices. Percentages are a rough estimate, not Kalshi odds.</small>
+<div class="c on" id="kal">Connecting to Kalshi</div>
 <nav id="tabs"></nav><div id="mk"></div>
 <h2>Bot read</h2><div id="bot">Loading</div>
 <h2>Bot’s own calls</h2><div id="own">Waiting for minute 5</div>
@@ -146,6 +147,25 @@ function discover(data){
     if(z.n>=40&&Math.abs(lift)>=.05&&lift*(x.r-x.base)>0)out.push({a,b,same,r:Math.round(z.r*100),base:Math.round(z.base*100),n:z.n})}}
   return out.sort((p,q)=>Math.abs(q.r-q.base)-Math.abs(p.r-p.base)).slice(0,6);
 }
+let kal=null,kalErr=false;
+async function kalshi(){
+  try{const res=await fetch("https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker=KXBTC15M&status=open");
+    if(!res.ok)throw 0;
+    const m=(await res.json()).markets.filter(x=>Date.parse(x.close_time)>Date.now()).sort((a,b)=>Date.parse(a.close_time)-Date.parse(b.close_time))[0];
+    kal=m?{m,at:Date.now()}:null;kalErr=false;
+  }catch(e){kalErr=true}
+  drawKalshi();
+}
+function drawKalshi(){
+  const box=$("kal");
+  if(kalErr){box.innerHTML="<b>Kalshi feed not connected.</b><br>The request failed or the browser blocked it.";return}
+  if(!kal||Date.now()-kal.at>15000||Date.parse(kal.m.close_time)<=Date.now()){box.textContent="No fresh Kalshi BTC 15-minute market";return}
+  const m=kal.m,cents=v=>+v>0?Math.round(v*100)+"¢":"–",s=S.BTC,p=+mids.BTC,w=Date.now()-Date.now()%W;
+  let bot="Bot estimate waiting";
+  if(s&&s.w===w&&s.o&&s.sd&&p&&Date.now()-fresh<30000){const u=Math.round(100*cdf((p-s.o)/(s.sd*Math.sqrt((w+W-Date.now())/W))));bot=`Board’s rough estimate: Up ${u}%, Down ${100-u}%`}
+  box.innerHTML=`<b>Kalshi BTC 15 min</b><br>Target ${m.floor_strike?"$"+(+m.floor_strike).toLocaleString("en-US"):"not posted yet"}<br>Buy Up <span class="u">${cents(m.yes_ask_dollars)}</span>. Buy Down <span class="d">${cents(m.no_ask_dollars)}</span>.<br><small>${bot}. It uses Hyperliquid prices, not Kalshi’s target.</small>`;
+}
+kalshi();setInterval(kalshi,3000);
 async function history(){
   const data={};let done=0;
   for(const k of keys){
