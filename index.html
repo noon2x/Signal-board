@@ -24,6 +24,7 @@ nav{display:flex;gap:8px;margin:14px 0;overflow-x:auto}nav button{font:inherit;p
 <nav id="tabs"></nav><div id="mk"></div>
 <h2>Bot read</h2><div id="bot">Loading</div>
 <h2>Bot’s own calls</h2><div id="own">Waiting for minute 5</div>
+<h2>Bot’s notes</h2><div id="disc"><div class="c">The bot writes these after all past records load.</div></div>
 <h2>Live chart</h2><select id="pick"></select><div class="c"><div id="ch">Loading chart</div></div>
 <h2>Your notes, this window</h2><div id="sig">Loading</div>
 <p class="m" id="st"></p>
@@ -116,6 +117,8 @@ function draw(){
     const m=n?Math.min(x.p,Math.round(100*h/n)):0;
     let lv=n<100?0:m>=70?2:m>=60?1:0;if(c.length&&yes<c.length&&lv)lv--;
     return `<div class="c"><b>${x.k} <span class="${x.v>0?"u":"d"}">${x.v>0?"UP":"DOWN"}</span></b> ${x.p}%<br><b>Confidence: ${["Low","Medium","High"][lv]}</b><br>${!c.length?"No note on this one":yes===c.length?"Agrees with your notes":yes?"Your notes are split":"Disagrees with your notes"}<br><small>${n?`Bot’s past record here: ${Math.round(100*h/n)}% of ${n}`:"Past record loading"}</small></div>`}).join("")||'<div class="c">No bot call this window.</div>';
+  $("disc").innerHTML=found.map(x=>{const on=ready&&e[x.a]&&e[x.b]&&(e[x.a]===e[x.b])===x.same;
+    return `<div class="c${on?" on":""}">When <b>${x.a}</b> and <b>${x.b}</b> are ${x.same?"going the same way":"going opposite ways"} at minute 5, ${x.b} held its direction ${x.r}% of the time (usually ${x.base}%).<br><small>${x.n} newer cases.${on?" Happening now: "+x.b+" is "+(e[x.b]>0?"up":"down")+" at minute 5.":""}</small></div>`}).join("")||`<div class="c">${$("disc").dataset.none?"No pattern held up this time.":"The bot writes these after all past records load."}</div>`;
   const act=list.filter(x=>x.on),off=list.filter(x=>!x.on),open=$("more")&&$("more").open?" open":"";
   $("sig").innerHTML=(act.map(x=>x.html).join("")||'<p class="m">None of your patterns are showing.</p>')+`<details id="more"${open}><summary>${off.length} notes not active</summary>${off.map(x=>x.html).join("")}</details>`;
   const clock=Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0"),end=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"}).format(w+W);
@@ -131,6 +134,17 @@ function draw(){
     return `<div class="k"><div class="top"><span class="badge" style="background:${col}">${name[0]}</span>${name} 15 min<span class="time" style="color:${col}">${clock}</span><span class="ring" style="background:conic-gradient(${col} ${left/W*360}deg,var(--line) 0)"></span></div>
 <div class="body"><div><div class="nums"><div>${end} ET<br><b style="font-size:1rem">${o?num(o):"waiting"}</b></div><div>Now ${o&&p?`<span class="${p>=o?"u":"d"}">${p>=o?"▲":"▼"} ${num(Math.abs(p-o))}</span>`:""}<br><b style="font-size:1rem">${p?num(p):"waiting"}</b></div></div>${line}</div>
 <div><div class="pill u">${u?u+"%":"–"}</div><div class="pill d">${u?100-u+"%":"–"}</div></div></div><small>${note}${watch}${flip[k]?". "+flip[k]:""}</small></div>`}).join("");
+}
+let found=[];try{found=JSON.parse(localStorage.getItem("botNotes"))||[]}catch(e){}
+// search market pairs on older windows, then keep only what still holds on newer ones
+function discover(data){
+  const ts=Object.keys(data).sort((a,b)=>a-b),cut=Math.floor(ts.length*2/3),out=[];
+  const score=(list,a,b,same)=>{let n=0,h=0,N=0,H=0;for(const t of list){const {e,f}=data[t];if(!e[b]||!f[b])continue;const held=e[b]===f[b];N++;H+=held;if(e[a]&&(e[a]===e[b])===same){n++;h+=held}}return{n,r:n?h/n:0,base:N?H/N:0}};
+  for(const a of keys)for(const b of keys){if(a===b)continue;for(const same of [true,false]){
+    const x=score(ts.slice(0,cut),a,b,same);if(x.n<100||Math.abs(x.r-x.base)<.07)continue;
+    const z=score(ts.slice(cut),a,b,same),lift=z.r-z.base;
+    if(z.n>=40&&Math.abs(lift)>=.05&&lift*(x.r-x.base)>0)out.push({a,b,same,r:Math.round(z.r*100),base:Math.round(z.base*100),n:z.n})}}
+  return out.sort((p,q)=>Math.abs(q.r-q.base)-Math.abs(p.r-p.base)).slice(0,6);
 }
 async function history(){
   const data={};let done=0;
@@ -151,6 +165,8 @@ async function history(){
     $("st").textContent=`Past records: ${++done} of ${keys.length} markets loaded.`;
     await wait(15000);
   }
+  found=discover(data);try{localStorage.setItem("botNotes",JSON.stringify(found))}catch(e){}
+  if(!found.length)$("disc").dataset.none=1;
 }
 prices();setInterval(prices,5000);setInterval(draw,1000);loadWindow().then(history);
 </script></body></html>
