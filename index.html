@@ -19,10 +19,10 @@ nav{display:flex;gap:8px;margin:14px 0;overflow-x:auto}nav button{font:inherit;p
 .body{display:grid;grid-template-columns:1fr 84px;gap:10px;margin-top:12px}.nums{display:flex;gap:14px}.nums>div+div{border-left:1px solid var(--line);padding-left:14px}
 .body svg{width:100%;height:70px;margin-top:8px}.pill{border:1px solid var(--line);border-radius:30px;padding:12px 0;text-align:center;font-size:1.15rem;margin-bottom:8px}
 </style></head><body>
-<header><h1>15-minute signal board v2</h1><div id="clock"></div></header>
+<header><h1>15-minute signal board v5</h1><div id="clock"></div></header>
 <small>Hyperliquid prices. Percentages are a rough estimate, not Kalshi odds.</small>
 <nav id="tabs"></nav><div id="mk"></div>
-<h2>Flip watch: markets trailing behind</h2><div id="lag"></div>
+<h2>Predictions from all markets</h2><div id="lag"></div>
 <h2>Bot read</h2><div id="bot">Loading</div>
 <h2>Bot’s own calls</h2><div id="own">Waiting for minute 5</div>
 <h2>Bot’s notes</h2><div id="disc"><div class="c">The bot writes these after all past records load.</div></div>
@@ -121,8 +121,12 @@ function draw(){
     return `<div class="c"><b>${x.k} <span class="${x.v>0?"u":"d"}">${x.v>0?"UP":"DOWN"}</span></b> ${x.p}%<br><b>Confidence: ${["Low","Medium","High"][lv]}</b><br>${!c.length?"No note on this one":yes===c.length?"Agrees with your notes":yes?"Your notes are split":"Disagrees with your notes"}<br><small>${n?`Bot’s past record here: ${Math.round(100*h/n)}% of ${n}`:"Past record loading"}</small></div>`}).join("")||'<div class="c">No bot call this window.</div>';
   $("disc").innerHTML=found.map(x=>{const on=ready&&e[x.a]&&e[x.b]&&(e[x.a]===e[x.b])===x.same;
     return `<div class="c${on?" on":""}">When <b>${x.a}</b> and <b>${x.b}</b> are ${x.same?"going the same way":"going opposite ways"} at minute 5, ${x.b} held its direction ${x.r}% of the time (usually ${x.base}%).<br><small>${x.n} newer cases.${on?" Happening now: "+x.b+" is "+(e[x.b]>0?"up":"down")+" at minute 5.":""}</small></div>`}).join("")||`<div class="c">${$("disc").dataset.none?"No pattern held up this time.":"The bot writes these after all past records load."}</div>`;
-  const hits=(ready&&lags||[]).filter(x=>e[x.b]&&dir[x.b]===e[x.b]&&x.peers.every(a=>e[a]===-e[x.b]&&dir[a]===-e[x.b]));
-  $("lag").innerHTML=!lags?'<div class="c">Studying how the markets move together. This needs all past records.</div>':!lags.length?'<div class="c">No flip pattern held up in the data.</div>':!ready?'<div class="c">Checks at minute 5.</div>':hits.map(x=>{const v=-e[x.b];return `<div class="c on"><b>${x.b} could flip <span class="${v>0?"u":"d"}">${v>0?"UP":"DOWN"}</span></b><br>${x.peers.join(", ")} are all on that side.<br>Flipped ${x.r}% of the time (usually ${x.base}%), ${x.n} cases.<br><b>Only if Kalshi’s price is under ${x.r-5}¢.</b></div>`}).join("")||'<div class="c">No trailing market right now.</div>';
+  const x=[1,...keys.map(k=>up[k]?up[k]/100-.5:0)],preds=[];
+  if(model&&ready&&min<10)for(const b in model){if(!up[b])continue;const m=model[b],q=sig(dot(m.w,x)),v=q>.5?1:-1,c=Math.round(100*(v>0?q:1-q)),now=v>0?up[b]:100-up[b];
+    const why=keys.map((k,i)=>({k,z:m.w[i+1]*x[i+1]*v})).filter(o=>o.k!==b&&o.z>.02).sort((a,d)=>d.z-a.z).slice(0,3).map(o=>o.k+(up[o.k]>50?" up":" down"));
+    preds.push({flip:now<50,gap:c-now,html:`<b>${b} finishes <span class="${v>0?"u":"d"}">${v>0?"UP":"DOWN"}</span></b> ${c}%${now<50?" (FLIP)":""}<br>Board shows ${now}% for that side now.<br>Logic: ${why.length?why.join(", "):"mostly its own price"}<br><small>Tested right ${m.acc}% of ${m.n}; its own price alone ${m.own}%.${m.acc<=m.own?" Other markets didn’t help here.":""}</small>`,good:m.acc>m.own})}
+  const top=preds.filter(p=>p.good&&(p.flip||p.gap>=8)).sort((a,d)=>d.flip-a.flip||d.gap-a.gap).slice(0,6);
+  $("lag").innerHTML=!model?'<div class="c">Learning from past records. Keep this page open.</div>':!ready||min>=10?'<div class="c">Predictions show from minute 5 to minute 10.</div>':top.map(p=>`<div class="c on">${p.html}</div>`).join("")||'<div class="c">No edge found this window.</div>';
   const act=list.filter(x=>x.on),off=list.filter(x=>!x.on),open=$("more")&&$("more").open?" open":"";
   $("sig").innerHTML=(act.map(x=>x.html).join("")||'<p class="m">None of your patterns are showing.</p>')+`<details id="more"${open}><summary>${off.length} notes not active</summary>${off.map(x=>x.html).join("")}</details>`;
   const clock=Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0"),end=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"}).format(w+W);
@@ -150,17 +154,22 @@ function discover(data){
     if(z.n>=40&&Math.abs(lift)>=.05&&lift*(x.r-x.base)>0)out.push({a,b,same,r:Math.round(z.r*100),base:Math.round(z.base*100),n:z.n})}}
   return out.sort((p,q)=>Math.abs(q.r-q.base)-Math.abs(p.r-p.base)).slice(0,6);
 }
-let lags=null;try{lags=JSON.parse(localStorage.getItem("botLags"))}catch(e){}
-// for each market: its 3 closest peers, then how often it flips to their side when they all disagree with it
-function findLags(data){
-  const ts=Object.keys(data).sort((a,b)=>a-b),cut=Math.floor(ts.length*2/3),old=ts.slice(0,cut),out=[];
+const sig=z=>1/(1+Math.exp(-z)),dot=(a,b)=>a.reduce((q,v,i)=>q+v*b[i],0);
+let model=null;try{model=JSON.parse(localStorage.getItem("botModel"))}catch(e){}
+// for each market, learn how much every market's minute-5 price matters to its finish; score on newer windows
+function train(data){
+  const ts=Object.keys(data).sort((a,b)=>a-b),X=t=>[1,...keys.map(k=>data[t].p[k]==null?0:data[t].p[k]-.5)],out={};
   for(const b of keys){
-    const peers=keys.filter(a=>a!==b).map(a=>{let n=0,h=0;for(const t of old){const f=data[t].f;if(f[a]&&f[b]){n++;h+=f[a]===f[b]}}return{a,r:n>=200?h/n:0}}).sort((x,y)=>y.r-x.r).slice(0,3).filter(x=>x.r>=.55).map(x=>x.a);
-    if(peers.length<3)continue;
-    const score=list=>{let n=0,h=0,N=0,H=0;for(const t of list){const {e,f}=data[t];if(!e[b]||!f[b])continue;const fl=f[b]===-e[b];N++;H+=fl;if(peers.every(a=>e[a]===-e[b])){n++;h+=fl}}return{n,r:n?h/n:0,base:N?H/N:0}};
-    const x=score(old),z=score(ts.slice(cut));
-    if(x.n>=60&&z.n>=30&&x.r-x.base>=.05&&z.r-z.base>=.05)out.push({b,peers,r:Math.round(Math.min(x.r,z.r)*100),base:Math.round(z.base*100),n:x.n+z.n})}
-  return out.sort((p,q)=>q.r-p.r);
+    const rows=ts.filter(t=>data[t].f[b]&&data[t].p[b]!=null).map(t=>({x:X(t),y:data[t].f[b]>0?1:0,own:data[t].p[b]>.5?1:0}));
+    if(rows.length<300)continue;
+    const cut=Math.floor(rows.length*2/3),old=rows.slice(0,cut),test=rows.slice(cut),w=Array(keys.length+1).fill(0);
+    for(let it=0;it<200;it++){const g=w.map((v,i)=>i?.005*v:0);
+      for(const q of old){const d=(sig(dot(w,q.x))-q.y)/old.length;for(let i=0;i<g.length;i++)g[i]+=d*q.x[i]}
+      for(let i=0;i<w.length;i++)w[i]-=2*g[i]}
+    const pc=f=>Math.round(100*test.filter(f).length/test.length);
+    out[b]={w,acc:pc(q=>(sig(dot(w,q.x))>.5)==q.y),own:pc(q=>q.own===q.y),n:test.length};
+  }
+  return out;
 }
 async function history(){
   const data={};let done=0;
@@ -168,7 +177,9 @@ async function history(){
     try{
       const g={},h5=await candles(coins[k],"5m",17*86400000);h5.forEach(x=>{const t=x.t-x.t%W;g[t]=g[t]||[];g[t][(x.t-t)/300000]=x});
       for(const t in g){const [a,,z]=g[t];if(!a||!z||+t+W>Date.now())continue;
-        const d=data[t]=data[t]||{e:{},f:{}};d.e[k]=Math.sign(a.c-a.o);d.f[k]=Math.sign(z.c-a.o)}
+        const d=data[t]=data[t]||{e:{},f:{},p:{}};d.e[k]=Math.sign(a.c-a.o);d.f[k]=Math.sign(z.c-a.o)}
+      const mv=Object.entries(g).filter(([t,a])=>a[0]&&a[2]&&+t+W<Date.now()),sd=Math.sqrt(mv.reduce((q,[,a])=>q+(a[2].c-a[0].o)**2,0)/(mv.length||1));
+      if(sd)mv.forEach(([t,a])=>{data[t].p[k]=cdf((a[0].c-a[0].o)/(sd*Math.sqrt(2/3)))});
       const br=[0,0],cl=h5.map(x=>+x.c);
       h5.forEach((x,i)=>{if(x.t%W||i<30)return;const z=g[x.t]&&g[x.t][2];if(!z||x.t+W>Date.now())return;
         const call=botCall(cl.slice(Math.max(0,i-143),i+1),Math.sign(x.c-x.o));if(call){br[0]++;br[1]+=Math.sign(z.c-x.o)===call}});
@@ -181,7 +192,7 @@ async function history(){
     $("st").textContent=`Past records: ${++done} of ${keys.length} markets loaded.`;
     await wait(15000);
   }
-  found=discover(data);lags=findLags(data);try{localStorage.setItem("botLags",JSON.stringify(lags))}catch(e){}try{localStorage.setItem("botNotes",JSON.stringify(found))}catch(e){}
+  found=discover(data);model=train(data);try{localStorage.setItem("botModel",JSON.stringify(model))}catch(e){}try{localStorage.setItem("botNotes",JSON.stringify(found))}catch(e){}
   if(!found.length)$("disc").dataset.none=1;
 }
 prices();setInterval(prices,5000);setInterval(draw,1000);loadWindow().then(history);
